@@ -1,0 +1,5 @@
+# Shell scripts and files that bash sources must keep LF line endings, also on Windows
+# checkouts (a CRLF render-post.sh fails with "set: pipefail: invalid option name").
+*.sh text eol=lf
+backend/content/*.env text eol=lf
+*.py text eol=lf

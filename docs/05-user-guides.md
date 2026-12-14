@@ -121,6 +121,27 @@ Shows bookings by status, bookings waiting for a worker, open complaints, listin
 - **Services:** a picture (customers see it), name, description, included items, price type and price. Turn the switch off to hide a service.
 - **Areas:** add the town's areas or wards in Bangla and English.
 
+### Your buildings, tenants and rent (web panel: **Buildings** / **বাড়ি**)
+- **Add a building:** **+ New building** → name, number of floors, area, address, the phone number people should call (it is printed on every to-let post), a description and photos (the first photo is used in posts).
+- **Add the flats:** open the building → **Quick setup** → choose the floors (for example 1 to 5) and how many flats per floor, type, rooms and rent. The flats are named 1A, 1B … (ground floor GA, GB). Fix any single flat later with **Edit flat details**. You can also tap **+** next to a floor to add one flat or room.
+- **Rented by:** **Monthly**, **Per day** (guest rooms) or **Monthly and per day**. Give the monthly rent and/or the rent per day.
+- **The floor grid:** every floor from the top, each flat a coloured box: **red = vacant (খালি)**, **green = rented (ভাড়া হয়েছে)**, **grey = repair**. The box shows the tenant's name and whether this month's rent is **Paid / Part paid / Not paid**. Change the month at the top right to look at another month.
+- **A tenant moves in:** tap the flat → **Add tenant** → name, phone, the day they moved in, the agreed rent and the advance. The flat turns green and is no longer posted.
+- **Rent came in:** tap the flat → **Got full rent**, or type an amount (part payment), pick cash / bKash / Nagad / bank and tap **Save amount**. **Mark not paid** undoes it.
+- **A tenant is leaving:** tap the flat → **Tenant is leaving** → pick the move-out day. From that day the flat shows as vacant and goes into the next morning's post. (Until then it stays green with "free from …".)
+- **No tenant details?** Just tap **Vacant / Rented / Repair** at the top of the flat. A flat with a tenant cannot be set to vacant: use **Tenant is leaving**.
+- **Guest rooms (per day):** tap the room → **Book days** → guest name and phone, check-in day, how many days, rate per day and what they paid now. The bill is worked out for you. A room cannot be booked twice on the same day. Tap **Paid** when they pay, or ✖ to cancel.
+- **Rent this month (ভাড়ার হিসাব):** from the Buildings page. Pick a month (and a building if you like) to see every tenant, what they owe and what they paid, with one-tap **Paid** buttons, the month's totals and the income from guest rooms.
+
+### Daily to-let post (web panel: **Auto-post** / **অটো পোস্ট**)
+0. **Connect your Facebook Page:** at the top of **Auto-post** tap **Log in with Facebook and connect a Page**, log in on Facebook, allow the app, and pick the Page (if you manage more than one). The card then shows the Page with ✓ working. You never need to copy a token. **Disconnect** removes it.
+1. **Groups:** open Facebook, open each to-let group you use, copy its link (address bar, or Share → Copy link) and paste it under **Facebook groups** → **Add group**. Untick **Active** to pause a group.
+2. **Settings:** tick **Post every day automatically**, pick the time (Bangladesh time, 9:00 by default), choose **One post per flat** or **One post per building**, and whether guest rooms (per day) are included. Add a last line (for example your business name) and hashtags if you like. **Save**. If you switch it on after today's time, it starts tomorrow.
+3. **Every morning** each vacant flat (with "include in the daily post" ticked) is posted on your Facebook Page with a picture showing the floor and the rent, and a Bangla text with the address, rooms, rent, advance, from when and your phone number. You get a notification when it is done.
+4. **Groups take one tap each:** Facebook does not let any app post in groups (since April 2024). Open **Auto-post** on your phone; under each post, tap **Share** next to a group. The text is copied, and the share screen opens with the picture: choose **Facebook** → **Group** → the group, **paste** the text, and post. Then tap **Done**. (On a computer, **Share** copies the text and opens the group; use **Picture** to download the image.)
+5. **Post now** makes today's posts straight away; **Preview today** shows what would be posted without posting.
+6. If a post says **Dry run**, no Facebook Page is connected yet (step 0); if Page posts have no picture, ask your developer to set `PUBLIC_BASE_URL`.
+
 ### Fixing a job
 Open the booking and use **Edit payment** to change the amount or payment status, or **Change status** to complete or cancel it. Every change is saved in the audit log.
 

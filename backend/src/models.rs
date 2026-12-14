@@ -1,4 +1,5 @@
-//! Database enums and shared row types. Enum names/values match `migrations/0001_init.sql`.
+//! Database enums and shared row types. Enum names/values match `migrations/0001_init.sql`
+//! (and `0007_property_management.sql` for `UnitStatus` / `RentBasis`).
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -153,6 +154,24 @@ pub enum ListingStatus {
     Rejected,
     Rented,
     Archived,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "unit_status", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum UnitStatus {
+    Vacant,
+    Occupied,
+    Maintenance,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "rent_basis", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum RentBasis {
+    Monthly,
+    Daily,
+    Both,
 }
 
 pub const USER_COLS: &str = "id, phone, name, role, language, photo_url, status";

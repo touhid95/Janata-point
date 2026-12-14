@@ -188,11 +188,17 @@ async fn post_graph(st: &AppState, path: &str, body: Value) -> Result<Value, Str
         tracing::info!(path, body = %body, "Facebook (dry run; set FB_PAGE_ACCESS_TOKEN to send)");
         return Ok(json!({ "message_id": format!("dry-{}", uuid::Uuid::new_v4()), "id": format!("dry-{}", uuid::Uuid::new_v4()) }));
     }
+    post_graph_with(st, cfg.fb_page_access_token.as_str(), path, body).await
+}
+
+/// POST to the Graph API with a given access token (a Page token from "Log in with Facebook").
+async fn post_graph_with(st: &AppState, token: &str, path: &str, body: Value) -> Result<Value, String> {
+    let cfg = &st.cfg;
     let url = format!("{}/{}", cfg.fb_graph_base, path.trim_start_matches('/'));
     let resp = st
         .http
         .post(&url)
-        .query(&[("access_token", cfg.fb_page_access_token.as_str())])
+        .query(&[("access_token", token)])
         .json(&body)
         .send()
         .await
@@ -380,14 +386,36 @@ pub async fn send_page_reply(cfg: &Config, recipient_psid: &str, text: &str) {
     }
 }
 
-/// Publish a management post to the connected Facebook Page (`{fb_page_id}/feed` or `/photos`).
-/// Uses dry-run when `FB_PAGE_ACCESS_TOKEN` is empty, returning the resulting Facebook post id.
-pub async fn publish_page_post(st: &AppState, message: &str, image_url: Option<&str>) -> Result<String, String> {
-    let page_id = if st.cfg.fb_page_id.trim().is_empty() {
-        "me"
+/// The Page that posts go to and its Page token: the Page the admin connected with "Log in with
+/// Facebook" (table `facebook_connection`, UC-30), else `FB_PAGE_ID` + `FB_PAGE_ACCESS_TOKEN`.
+/// None = no Page, so posts are only logged (dry run).
+pub async fn page_for_posting(st: &AppState) -> Option<(String, String)> {
+    let connected: Option<(String, String)> = sqlx::query_as("SELECT page_id, page_token FROM facebook_connection WHERE id = 1")
+        .fetch_optional(&st.db)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "could not read facebook_connection");
+            None
+        });
+    if connected.is_some() {
+        return connected;
+    }
+    let token = st.cfg.fb_page_access_token.trim();
+    if token.is_empty() {
+        None
     } else {
-        st.cfg.fb_page_id.trim()
+        Some((page_ref(&st.cfg).to_string(), token.to_string()))
+    }
+}
+
+/// Publish a post to the Facebook Page (`{page}/photos` with a picture, else `{page}/feed`).
+/// Without a Page (see `page_for_posting`) it is only logged and a `dry-…` id is returned.
+pub async fn publish_page_post(st: &AppState, message: &str, image_url: Option<&str>) -> Result<String, String> {
+    let Some((page_id, token)) = page_for_posting(st).await else {
+        tracing::info!(message, image_url, "Facebook post (dry run; connect a Page in Auto-post or set FB_PAGE_ACCESS_TOKEN)");
+        return Ok(format!("dry-{}", uuid::Uuid::new_v4()));
     };
+    let page_id = page_id.as_str();
     let abs_img = image_url
         .map(str::trim)
         .filter(|u| !u.is_empty())
@@ -412,7 +440,7 @@ pub async fn publish_page_post(st: &AppState, message: &str, image_url: Option<&
         ),
     };
 
-    let v = post_graph(st, &path, body).await?;
+    let v = post_graph_with(st, &token, &path, body).await?;
     let id = v
         .get("post_id")
         .or_else(|| v.get("id"))
@@ -444,7 +472,7 @@ fn page_ref(cfg: &Config) -> &str {
     if p.is_empty() { "me" } else { p }
 }
 
-async fn get_graph(st: &AppState, path: &str, query: &[(&str, &str)], token: &str) -> Result<Value, String> {
+pub(crate) async fn get_graph(st: &AppState, path: &str, query: &[(&str, &str)], token: &str) -> Result<Value, String> {
     let url = format!("{}/{}", st.cfg.fb_graph_base, path.trim_start_matches('/'));
     let mut q: Vec<(&str, &str)> = query.to_vec();
     q.push(("access_token", token));

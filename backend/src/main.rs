@@ -55,6 +55,7 @@ async fn main() -> anyhow::Result<()> {
 
     tokio::spawn(cleanup_loop(db));
     tokio::spawn(services::inbox::background_loop(state.clone()));
+    tokio::spawn(services::vacancy::daily_loop(state.clone()));
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("Janata Service Point API listening on {bind}");

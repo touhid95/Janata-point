@@ -1,5 +1,5 @@
 # Software Requirements Specification (SRS)
-**Product:** Janata Service Point  **Version:** 1.0 draft  **Date:** 2026-12-03
+**Product:** Janata Service Point  **Version:** 1.0 draft  **Date:** 2026-12-12
 
 ---
 
@@ -15,6 +15,7 @@ Janata Service Point connects people in one town with trusted local workers and 
 - **Service booking:** customers request a service, the admin assigns a registered worker, and the customer tracks the job live and pays cash.
 - **Home rent:** any customer can post a house or flat for rent. The admin approves it, and others browse and send enquiries.
 - **Operations:** the admin manages workers, jobs, commissions, complaints and reports.
+- **Property management:** the admin keeps their buildings floor by floor: which flat or room is rented or vacant, who lives there, whether this month's rent is paid, and rooms rented per day. Every morning the vacant ones are posted to the Facebook Page automatically, and the same posts are made ready for one-tap sharing in Facebook groups.
 
 ### 1.3 Definitions
 | Term | Meaning |
@@ -27,6 +28,11 @@ Janata Service Point connects people in one town with trusted local workers and 
 | Commission | The business's share of a completed job's amount |
 | Settlement | A payment a worker makes to the admin against the commission they owe |
 | OTP | One-time password sent by SMS for login |
+| Building | A property the admin manages (`properties`), with a number of floors |
+| Unit | One flat, room, shop or office on a floor of a building (`property_units`). Status `vacant`, `occupied` or `maintenance` |
+| Tenancy | A monthly tenant living in a unit, from a move-in day to a move-out day |
+| Day stay | A guest renting a unit for some days (`daily_stays`) |
+| Vacancy post | The daily Facebook post about vacant units (UC-30) |
 
 ### 1.4 Out of scope (version 1)
 Online payments, automatic worker assignment, iOS app, multiple cities, worker self-registration, in-app chat, staff accounts with limited permissions.
@@ -40,7 +46,7 @@ Online payments, automatic worker assignment, iOS app, multiple cities, worker s
 |------|-----------|------------|
 | Customer | Android app | Find a service, book it, track the worker, rate them, rent or list a home |
 | Worker | Android app (worker mode) | Receive jobs, navigate to the customer, update status, record the amount, see earnings |
-| Admin | Web admin panel | Register workers, run the catalog, assign jobs, approve listings, settle commissions, handle complaints, view reports |
+| Admin | Web admin panel | Register workers, run the catalog, assign jobs, approve listings, settle commissions, handle complaints, view reports, manage their own buildings, tenants and rent, and run the daily vacancy post |
 
 A phone number belongs to exactly one account and one role. A worker who also wants to book services needs a second number. (A future version may allow multiple roles per number.)
 
@@ -92,6 +98,10 @@ See "Default assumptions" in [README.md](README.md).
 | UC-24 | AI helper for the team (summary, suggested reply, questions) | Admin / team |
 | UC-25 | Train and control the agent (practice mode, instructions, knowledge book, unanswered questions, cost) | Admin |
 | UC-26 | Generate on-brand post images and short videos from a post idea (*proposed*) | Admin |
+| UC-27 | Manage buildings, floors and units | Admin |
+| UC-28 | Tenants and the monthly rent roll | Admin |
+| UC-29 | Rooms rented per day (day stays) | Admin |
+| UC-30 | Daily vacancy post: Facebook Page automatically, groups by one-tap share | Admin (system at the set time) |
 
 ### 3.2 Use case details
 
@@ -245,6 +255,32 @@ Each report can be exported to CSV. The page also has a day-by-day chart (comple
 - Idea (like Google's Pomelli): the business's look is stored once as its **brand DNA** (colours, fonts, Bangla/English name, call to action). From a post idea or draft in **Post Ideas**, the admin picks 1–4 photos and gets a ready **square post image** (1080×1080) and a **short vertical video** (1080×1920, about 10 s) in that look, previews them, and posts them to the Facebook Page.
 - Today only the renderer exists and is run by hand (`backend/scripts/render-post.sh`, [04-architecture.md §2e](04-architecture.md)). The in-app flow waits on the open decisions listed there (tagline, music, AI-written captions, background rendering, video publishing).
 
+#### UC-27 Manage buildings, floors and units
+- Only the admin manages buildings (decided 2026-12-12; no landlord login). A **building** has a name, area, address, number of floors (1–60), a contact phone shown in posts, a description and up to 10 photos. A building can be archived (never posted).
+- A **unit** sits on a floor (0 = ground floor up to the building's floors) and has a number/label unique in the building (e.g. `4A`), a type (flat, house, room, sublet, shop, office), who it is for (family, bachelor, any), bedrooms, bathrooms, optional size, **how it is rented** (`monthly`, `daily` or `both`) with the monthly rent and/or rent per day, an advance, an optional "available from" date, a description, up to 10 photos and an **auto-post** switch.
+- **Quick setup:** create many units at once: floors from–to × units per floor, all with the same details; labels are the floor number plus a letter (`1A`, `1B` … ground floor `GA`, `GB`), existing labels are skipped.
+- The building page shows every floor, top first, with each unit as a coloured tile: red = vacant, green = rented, grey = repair. A tile shows the tenant's (or today's day guest's) name and the chosen month's rent status.
+- **One-tap status:** vacant / rented / repair. A unit with a current tenant cannot be set to vacant or repair; end the tenancy instead. A unit can be marked rented without entering a tenant (optionally with the day it becomes free).
+- A unit with tenants or stays on record cannot be deleted (turn auto-post off instead).
+
+#### UC-28 Tenants and the monthly rent roll
+- **Move in:** the admin enters the tenant's name, phone, move-in day, agreed monthly rent (defaults to the unit's rent) and advance paid. The unit becomes `occupied` and leaves the vacancy post. One current tenant per unit.
+- **Move out:** the admin gives the move-out day (default today). On that day the unit becomes `vacant` automatically (a future day keeps it rented until then and shows "free from …"), and it goes into the next morning's vacancy post.
+- **Rent per month:** for each month a tenant lives there, the amount due is the agreed rent (can be changed for one month). The admin records what was paid (full with one tap, or any amount, with method cash / bKash / Nagad / bank / adjustment). Status: `paid` (paid ≥ due), `partial`, `unpaid`; recording 0 marks it unpaid again.
+- **Rent roll:** pick a month (and optionally a building) to see every tenant with due, paid and status, the totals, how many paid / part paid / not paid, and the day-stay income of that month. The buildings list shows how many tenants have not paid this month.
+
+#### UC-29 Rooms rented per day
+- Units rented `daily` or `both` can be booked for days: guest name and phone, check-in day, number of days (or check-out day; 1–365 days), rate per day (defaults to the unit's) and the amount paid now. The bill is days × rate.
+- A unit cannot have two stays on the same day (`STAY_OVERLAP`). The admin can mark a stay paid or cancel it.
+- A unit used by a day guest today is left out of today's vacancy post.
+
+#### UC-30 Daily vacancy post (Facebook Page + groups)
+- **Settings:** on/off (off at first), the time (Bangladesh time, default 09:00), whether several vacant units make **one post per unit** or **one post per building**, publish to the Page or not, include rooms rented per day (with the day rate) or not, a last line for every post, and hashtags.
+- **Every day at the set time** the system takes every vacant unit with auto-post on in active buildings (not used by a day guest today), writes a Bangla caption (building, floor, type and number, address, rooms, size, monthly rent and advance, rent per day, who it is for, from when, description, contact phone, last line, hashtags), makes a 1080×1080 picture in the brand style from the unit's first photo (else the building's, else a stock flat photo) with the floor, type and rent on it, and publishes it to the Facebook Page. Turning the switch on after today's time has passed starts tomorrow. If the server was off at the set time it posts when it comes back the same day.
+- **Groups:** Meta removed the Facebook Groups API on 22 April 2024 (no `publish_to_groups`), so no app can post in groups by itself. The admin pastes the links of the groups to use; every post gets a share checklist with one row per active group. On the phone, **Share** copies the caption and opens the share sheet with the picture (choose Facebook → the group, paste the caption, post; Facebook drops pre-filled text); on a computer it copies the caption and opens the group. The admin ticks each group **done** (or skips it). The admins get a notification when the day's posts are ready.
+- **Connect the Page from the app:** on the Auto-post page the admin taps **Log in with Facebook and connect a Page**, logs in on Facebook and allows the app to list their Pages and publish on them (`pages_show_list`, `pages_manage_posts`, `pages_read_engagement`). The app keeps that Page's token itself (a Page token from a long-lived login does not expire); with several Pages the admin picks one. The card shows the connected Page, whether Facebook still accepts its token, and **Disconnect**. Without a connected Page the server's `FB_PAGE_ACCESS_TOKEN` is used, and without either, posts are a dry run.
+- **Post now** makes today's posts immediately (even when the daily switch is off). **Preview** shows today's captions without posting. Each post shows its Page status: `published`, `dry_run` (no Page token on the server), `failed` (with Facebook's error), `skipped` (Page publishing off).
+
 ## 4. Booking state machine
 
 ```
@@ -267,6 +303,14 @@ requested ──assign──▶ assigned ──start trip──▶ on_the_way �
 ## 5. Rent listing state machine
 `pending → approved → rented / archived`; `pending → rejected → (edit) pending`; `approved → (edit) pending`.
 
+### 5a. Unit status (UC-27 / UC-28)
+```
+vacant ──tenant moves in / "rented" tap──▶ occupied ──move-out day comes (automatic) / tenancy ended today──▶ vacant
+vacant ◀──────────────"vacant" tap (only without a current tenant)────────── occupied
+any ──"repair" tap (only without a current tenant)──▶ maintenance ──"vacant" / "rented" tap──▶ …
+```
+Only `vacant` units with auto-post on are posted (UC-30).
+
 ---
 
 ## 6. Notifications
@@ -287,6 +331,7 @@ requested ──assign──▶ assigned ──start trip──▶ on_the_way �
 | OTP | SMS | SMS | SMS |
 | Chat needs the team (AI hand-off, practice mode, AI error, AI off) | — | — | Push (assigned member, else all admins) |
 | Chat assigned to me / snooze over | — | — | Push |
+| Daily vacancy posts ready (with the number of group shares waiting) | — | — | Push (all admins) |
 
 All notifications are also saved in the in-app notification list and use the user's chosen language. The app shows the number of unread alerts as a red badge on the Alerts tab, updated every 20 seconds.
 

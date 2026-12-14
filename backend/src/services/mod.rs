@@ -4,3 +4,4 @@ pub mod audit;
 pub mod bookings;
 pub mod inbox;
 pub mod notify;
+pub mod vacancy;

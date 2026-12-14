@@ -52,6 +52,7 @@ impl From<sqlx::Error> for AppError {
                 match db.code().as_deref() {
                     Some("23505") => Some(Self::conflict("DUPLICATE", msg)),
                     Some("23503") => Some(Self::bad("INVALID_REFERENCE", msg)),
+                    Some("23P01") => Some(Self::conflict("OVERLAP", msg)),
                     Some("23514") | Some("22P02") | Some("23502") => Some(Self::bad("VALIDATION_ERROR", msg)),
                     _ => None,
                 }

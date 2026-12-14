@@ -45,11 +45,14 @@ backend/
 │   ├── 0002_worker_balances_scale.sql
 │   ├── 0003_message_orders_and_chat.sql
 │   ├── 0004_ai_inbox.sql
-│   └── 0005_facebook_posts.sql
-├── content/                    # brand DNA for generated posts: brand.env (colours, fonts, names, CTA) + fonts/ (Hind Siliguri, Wix Madefor Display)
+│   ├── 0005_facebook_posts.sql
+│   ├── 0006_knowledge_book_table.sql
+│   └── 0007_property_management.sql   # buildings, units, tenancies, rent_payments, daily_stays, fb_groups, vacancy posts (§2f)
+├── content/                    # brand DNA for generated posts: brand.env (colours, fonts, names, CTA) + fonts/ (Hind Siliguri, Wix Madefor Display) + default_rent.webp (stock flat photo for vacancy posts)
 ├── scripts/render-post.sh      # ffmpeg renderer: square.jpg (1080²) + reel.mp4 (1080×1920) from photos + headline (§2e)
+├── scripts/render-square.py    # vacancy post picture (1080²) in the same look, Bangla shaped by Pillow + libraqm (§2f)
 └── src/
-    ├── main.rs                 # config, DB pool, migrations, admin bootstrap, hourly cleanup task, server
+    ├── main.rs                 # config, DB pool, migrations, admin bootstrap, hourly cleanup task, inbox + vacancy-post background loops, server
     ├── config.rs               # env vars: DATABASE_URL, JWT_SECRET, OTP_PEPPER, ADMIN_PHONES, SMS_PROVIDER, CORS_ORIGINS, DEV_LOGIN, UPLOAD_DIR, FB_VERIFY_TOKEN, FB_PAGE_ACCESS_TOKEN
     ├── state.rs                # AppState { db, cfg, sms }
     ├── error.rs                # AppError → { "error": { code, message } } + HTTP status
@@ -61,10 +64,12 @@ backend/
     │   └── otp.rs              # code generation, hashing, refresh tokens
     ├── domain/                 # pure business rules, no I/O, unit-tested
     │   ├── booking_state.rs    # allowed transitions per role (SRS §4)
-    │   └── pricing.rs          # validate final_amount, compute commission
+    │   ├── pricing.rs          # validate final_amount, compute commission
+    │   └── vacancy.rs          # vacancy post text: Bangla digits, ৳ grouping, floor names, captions, picture headline (UC-30)
     ├── services/               # DB + domain + notifications in one transaction
     │   ├── bookings.rs         # booking reads, transition, complete, assign, payment correction, ratings
     │   ├── notify.rs           # in-app notifications (user's language) + SMS
+    │   ├── vacancy.rs          # daily vacancy post: 1-minute loop, frees units on move-out day, builds/renders/publishes posts, group share rows (§2f)
     │   └── audit.rs            # audit_log writer
     ├── integrations/
     │   ├── sms.rs              # `log` provider (development); real BD gateway (planned)
@@ -77,7 +82,9 @@ backend/
         ├── posts.rs                    # management Facebook Page post suggestions & direct publishing
         ├── rentals.rs                  # home rent: browse, detail, enquire, my listings (UC-13, UC-15)
         ├── uploads.rs                  # photo upload: sniff → decode → resize ≤1280 px → JPEG (EXIF gone) → UPLOAD_DIR
-        └── admin/ { catalog.rs workers.rs bookings.rs support.rs rentals.rs reports.rs }
+        └── admin/ { catalog.rs workers.rs bookings.rs support.rs rentals.rs reports.rs
+                     properties.rs   # buildings, units, tenants, rent roll, day stays (UC-27–UC-29)
+                     vacancy.rs }    # vacancy post settings, Facebook groups, post now, share checklist (UC-30)
 ```
 
 Queries use `sqlx::query` / `query_as` at runtime (not the compile-time `query!` macros), so building does not need a live database.
@@ -213,7 +220,8 @@ Options: `--cta-bn/--cta-en` (override the brand CTA), `--music file.mp3`, `--fo
 
 - **ffmpeg requirements:** `libfreetype` + `libharfbuzz` (Bangla conjuncts are shaped only by ffmpeg ≥ 7 drawtext; Debian bookworm's 5.1 breaks them, hence the trixie runtime image) and `libx264`.
 - **Developer machine (Windows):** the gyan.dev *essentials* build (ffmpeg 9.0.2, SHA-256 checked) in `D:\tools\ffmpeg\bin`, added to the user `PATH`. `winget install Gyan.FFmpeg` failed (broken manifest), so it was installed by hand.
-- **Docker:** the API image installs `ffmpeg` and carries `/opt/janata/content` + `/opt/janata/scripts/render-post.sh` (`CONTENT_DIR` is set).
+- **Docker:** the API image installs `ffmpeg`, `python3-pil` and `libraqm0` and carries `/opt/janata/content` + `/opt/janata/scripts/render-post.sh` + `render-square.py` (`CONTENT_DIR` is set). The Dockerfile strips CR from the script and `brand.env`, and `.gitattributes` keeps `*.sh`, `*.py` and `content/*.env` in LF, because a Windows (CRLF) checkout breaks bash (`set: pipefail: invalid option name`).
+- **Checked 2026-12-12:** in this image (Debian trixie, ffmpeg 7.1) drawtext still places Bangla vowel signs wrongly (নিচ comes out as নচি, টু-লেট as টু-লটে). The vacancy post picture is therefore drawn by `scripts/render-square.py` (Pillow + libraqm). `render-post.sh` has the same problem and needs the same fix before UC-26 is built.
 
 **Open decisions before wiring it into the app** (also README "Default assumptions" item 7):
 1. Brand tagline and contact line for the end card.
@@ -221,6 +229,21 @@ Options: `--cta-bn/--cta-en` (override the brand CTA), `--music file.mp3`, `--fo
 3. Captions/hooks written by Claude in the brand voice (small cost per post) or only the existing template captions.
 4. Rendering: synchronous request vs a background job (a reel takes several seconds of CPU on the 2-vCPU VPS), and how long rendered videos are kept on the `uploads` volume.
 5. Video publishing needs the Page Reels/video Graph API (`/{page-id}/video_reels`), which the current `publish_page_post` (`/feed`, `/photos`) does not cover.
+
+## 2f. Property management & daily vacancy post (UC-27 to UC-30)
+
+Admin-only. Tables in [02-database.md §9](02-database.md), endpoints in [03-api.md §12](03-api.md), web screens **Buildings** (`/buildings`, `/buildings/:id`), **Rent roll** (`/rent-roll`) and **Auto-post** (`/autopost`) in `web/src/pages/admin/Properties.tsx` and `AutoPost.tsx`.
+
+**Daily loop** (`services::vacancy::daily_loop`, every 60 s):
+1. `release_moved_out`: a unit marked `occupied` with `available_from` ≤ today and no current tenancy becomes `vacant` (the tenant's move-out day has come).
+2. Claim today's run with one `UPDATE vacancy_post_settings SET last_run_on = today WHERE enabled AND post_time <= now AND last_run_on < today RETURNING …` (Asia/Dhaka), so a restart or a second API process never posts twice. Late servers post the same day when they come back.
+3. `run`: vacant units → drafts (one per unit or per building, `post_mode`) → caption from `domain::vacancy` → picture by `python3 scripts/render-square.py` (render-post.sh's square look, Bangla shaped by Pillow + libraqm; photo = unit's first, else building's, else `content/default_rent.webp`; badge "টু-লেট"/"দৈনিক ভাড়া", headline "৪ তলায় ফ্ল্যাট খালি|৳১৫,০০০/মাস", CTA "কল করুন <phone>") saved to `UPLOAD_DIR` → `vacancy_posts` row → one `vacancy_post_shares` row per active group → `facebook::publish_page_post` (3 s apart; `dry_run` without a Page token) → admins notified.
+
+If rendering fails the post uses the unit's photo (or goes without a picture); the Page gets the picture only when `PUBLIC_BASE_URL` is set (Facebook fetches it by URL). `RENDER_SQUARE` and `CONTENT_DIR` override the script and brand folder; the Docker image has both in `/opt/janata`, `cargo run` from `backend/` uses the repo copies.
+
+**Connecting the Page ("Log in with Facebook", `routes/admin/facebook_connect.rs`):** `POST /admin/facebook/oauth/start` returns the Facebook login dialog URL with an HMAC-signed `state` (admin id + 15-minute expiry, keyed with `JWT_SECRET`); Facebook sends the browser to `/v1/facebook/oauth/callback`, which swaps the code for a user token, then a long-lived one (`grant_type=fb_exchange_token`), reads `/me/accounts` and stores the Page token (it does not expire) in `facebook_connection`. `facebook::page_for_posting` prefers that Page over `FB_PAGE_ID`/`FB_PAGE_ACCESS_TOKEN`. Meta app needed (free): Business type, use case **Manage everything on your Page** (permissions `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`) with Facebook Login for Business, valid OAuth redirect URI `<PUBLIC_BASE_URL>/v1/facebook/oauth/callback`, App ID / App Secret in `FB_APP_ID` / `FB_APP_SECRET`. In Development mode it works for people with a role on the app (the owner), which is enough for posting on your own Page.
+
+**Why groups are not automatic:** Meta deprecated the Facebook Groups API in Graph API v19 (January 2024) and removed it from all versions on 22 April 2024, including `publish_to_groups`. No app, scheduler or official API can post into a group any more. Options weighed (2026-12-12): (1) Page automatic + groups by one-tap share — **chosen**; (2) a headless-browser bot logged in to a personal account — fully automatic but against Facebook's terms, risks checkpoints/bans and breaks when Facebook changes its pages; (3) Page only. The web Share button copies the caption and opens the phone's share sheet with the picture (`navigator.share({ files })`; Facebook drops pre-filled text, hence the copy), or opens the group link on a computer.
 
 ## 3. Security
 - TLS everywhere. HSTS on Nginx.
@@ -271,14 +294,19 @@ The agent is part of the API, so it is deployed with the rest of the stack; the 
 5. Open **AI agent → Test chat**, try real questions, add instructions and knowledge, then switch **Practice mode** off.
 6. Back up the `pgdata` and `uploads` volumes nightly (e.g. `pg_dump` to a Hetzner Storage Box).
 
+### Self-hosted Docker deployment template (`deploy/hetzner/`)
+Reference scripts for running the Docker stack (`db`, `api`, `web`) behind Caddy on a Linux VPS:
+- `deploy/hetzner/janata-deploy.sh` + `docker-compose.prod.yml`: Docker stack `janata` in `/srv/janata` (`web` on `127.0.0.1:3100`), secrets created once in `/etc/janata/janata.env` and `db.env` (random `JWT_SECRET`, `OTP_PEPPER`, DB password; `PUBLIC_BASE_URL`, `CORS_ORIGINS`), and `/etc/caddy/sites/janata.caddy` for HTTPS with Caddy basic auth in front of everything except `/v1/files/*`, `/v1/webhooks/*`, and `/v1/facebook/oauth/callback`.
+
 Google Colab is not suitable for running it: notebooks stop after idle time or ~12 hours, have no fixed public address for the Facebook webhook, and lose the database when they stop.
 
 ## 6. Testing strategy
 | Level | What |
 |-------|------|
-| Unit | `domain::*`: every state transition × role, pricing rules, commission maths. Also phone normalising, OTP, Facebook webhook parsing and message splitting, Claude usage/cost maths, agent tool schemas (all strict) and time parsing. **Done: 18 tests (`cargo test`)** |
+| Unit | `domain::*`: every state transition × role, pricing rules, commission maths, vacancy post text (Bangla digits, ৳ grouping, floors, captions, picture headline; also runs without cargo: `rustc --edition 2021 --test src/domain/vacancy.rs`), quick-setup labels, Facebook group link cleaning. Also phone normalising, OTP, OAuth state HMAC signing/verification (`oauth_state`), Facebook webhook parsing and message splitting, Claude usage/cost maths, agent tool schemas (all strict) and time parsing. **Done: 33 tests (`cargo test`)** |
 | AI agent | `backend/scripts/e2e-inbox.mjs` with a mock Claude server: **42 checks pass**, repeatable. Run the API with `ANTHROPIC_API_KEY=test-key`, `ANTHROPIC_BASE_URL=http://host.docker.internal:9999`, `AI_DEBOUNCE_MS=600`, `DEV_LOGIN=true`, then `node backend/scripts/e2e-inbox.mjs http://localhost:<API_PORT>` |
 | Integration | End-to-end API run against the Docker stack: book → assign → track → complete → review → settlement → complaint, then photo upload, home rent (post → review → browse → enquire → edit → reject → rented), reports, CSV and the unread count, plus refusal cases. **Done: 67 checks pass.** Run with `node backend/scripts/e2e.mjs http://localhost:3000 backend` while the stack is running. Planned: move it into `sqlx::test`, with a fresh database per test, so CI can run it |
+| Buildings & vacancy post | `backend/scripts/e2e-property.mjs` (needs `DEV_LOGIN=true`): building, quick setup, day room, tenant, part/full rent, rent roll, stays and overlap, groups, preview per flat / per building, post now (picture + share checklist), move-out, delete rules; archives its own test building. **41 checks pass** (2026-12-14, Docker Desktop on Windows), including the Facebook connection status and refusal without an app. Run `node backend/scripts/e2e-property.mjs http://localhost:<API_PORT>` |
 | Authorization | For each endpoint: wrong role gets 403, and another user's resource gets 404 |
 | Browser UI | Playwright: `web/scripts/ui-test.mjs` (15-step OTP flow) and `web/scripts/ui-test-v2.mjs` (13 steps: dev login for all roles, bottom tab bar, booking with photo and previous address, new-job pop-up, alert badge, home rent post → approve → browse, reports chart). **Both pass with no console errors**, also with no internet: the web font loads in the background, so the app never waits for it |
 | Android | Planned: run the APK on an emulator or phone (photo picker, GPS prompt, dialer hand-off) |

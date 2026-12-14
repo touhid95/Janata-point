@@ -192,6 +192,13 @@ Dates are `YYYY-MM-DD`, `to` is inclusive, and the default is the last 30 days. 
 | `FILE_TOO_LARGE` / `INVALID_IMAGE` | Upload over 5 MB, or not a JPEG/PNG/WebP image |
 | `OWN_LISTING` | Enquiry on your own rent listing |
 | `LISTING_NOT_PENDING` | Admin tried to approve or reject a listing that is not `pending` |
+| `UNIT_HAS_TENANT` | Unit has a current tenant: cannot set it vacant/repair or add a second tenant (§12) |
+| `UNIT_HAS_HISTORY` | Unit has tenants or day stays on record and cannot be deleted (§12) |
+| `STAY_OVERLAP` / `OVERLAP` | The room is already booked on some of those days (`OVERLAP` = the database no-overlap rule, HTTP 409) (§12) |
+| `NOT_DAILY_UNIT` | Day stay on a unit rented only `monthly` (§12) |
+| `INVALID_GROUP_URL` | Not a Facebook group link (§12) |
+| `NOTHING_VACANT` | "Post now" found no vacant unit with auto-post on (HTTP 409) (§12) |
+| `FB_APP_NOT_READY` | "Log in with Facebook" started but `FB_APP_ID`, `FB_APP_SECRET` or `PUBLIC_BASE_URL` is not set on the server (§12) |
 
 **Status:** All sections are implemented in `backend/`.
 
@@ -272,3 +279,70 @@ Message object: `{ id, direction (in|out|internal), author (customer|ai|staff|sy
 | POST | `/webhooks/facebook` | Requires a valid `X-Hub-Signature-256` when `FB_APP_SECRET` is set (`403 BAD_SIGNATURE`). Handles `messaging` (text, images, quick replies, postbacks, reply-to, echoes) and `changes` field `feed` (new comments). Answers `200 { ok, events }` at once; work runs in the background. Subscribe the Page to `messages`, `messaging_postbacks`, `message_echoes`, `feed`. |
 
 Errors: `AI_OFF` (no API key), `AI_ERROR`, `AI_REFUSED` (assist), `NOT_A_TEST_CHAT`, `BAD_SIGNATURE`.
+
+---
+
+## 12. Property management & daily vacancy post (UC-27 to UC-30)
+
+All routes are admin only (role A). Money is sent and returned as decimal strings (`"15000.00"`; numbers are accepted too). `month` is `YYYY-MM` (default: this month in Bangladesh time); dates are `YYYY-MM-DD`.
+
+### Buildings and units
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/properties?month=&archived=` | Buildings (active first; `archived=true` also lists archived ones). Each: `{ id, name, area_id, area_name, address, floors, contact_phone, description, photo_urls[], active, created_at, updated_at, units, vacant, occupied, maintenance, unpaid }` (`unpaid` = tenants who have not paid that month in full) |
+| POST | `/admin/properties` | `{ name, area_id?, address?, floors (1–60, default 1), contact_phone?, description?, photo_urls[] (≤10) }` → 201 building |
+| GET | `/admin/properties/:id?month=` | `{ property, month, today, units[] }`; units top floor first. Unit: `{ id, property_id, floor, label, unit_type, tenant_type, bedrooms, bathrooms, size_sqft, rent_basis, monthly_rent, daily_rent, advance_amount, status, available_from, description, photo_urls[], auto_post, tenancy_id, tenant_name, tenant_phone, tenant_since, tenant_leaves, agreed_rent, pay_due, pay_paid, pay_status (paid\|partial\|unpaid, for that month), stay_id, stay_guest, stay_until (day guest today) }` |
+| PATCH | `/admin/properties/:id` | Full update: the POST body plus `active`. Floors cannot go below the highest unit's floor |
+| POST | `/admin/properties/:id/units` | `{ floor (0 = ground … floors), label (≤30, unique in the building), unit_type?, tenant_type?, bedrooms?, bathrooms?, size_sqft?, rent_basis? (monthly\|daily\|both, default monthly), monthly_rent (unless daily), daily_rent (unless monthly), advance_amount?, available_from?, description?, photo_urls[]?, auto_post? (default true) }` → 201 unit |
+| POST | `/admin/properties/:id/units/bulk` | Quick setup `{ floor_from, floor_to, per_floor (1–26), unit_type?, tenant_type?, bedrooms?, bathrooms?, size_sqft?, rent_basis?, monthly_rent?, daily_rent?, advance_amount? }` → 201 `{ created }`. Labels `1A, 1B…`, ground floor `GA, GB…`; existing labels are skipped |
+| GET | `/admin/units/:id?month=` | `{ unit, property_name, tenancies[], payments[] (last 24), stays[] (from 60 days ago) }` |
+| PATCH | `/admin/units/:id` | Full update with the unit POST body |
+| DELETE | `/admin/units/:id` | 204. `UNIT_HAS_HISTORY` if it has tenancies or stays |
+| POST | `/admin/units/:id/status` | One-tap `{ status: vacant\|occupied\|maintenance, available_from? }` → unit. `UNIT_HAS_TENANT` when setting vacant/repair while a tenant lives there |
+
+### Tenants and rent
+
+| Method | Path | Notes |
+|--------|------|-------|
+| POST | `/admin/units/:id/tenancy` | Move in `{ tenant_name, tenant_phone?, start_date? (default today), monthly_rent? (default the unit's), advance_paid?, note? }` → 201 tenancy `{ id, unit_id, tenant_name, tenant_phone, start_date, end_date, monthly_rent, advance_paid, note, created_at }`. Unit becomes `occupied`. `UNIT_HAS_TENANT` if one already lives there |
+| PATCH | `/admin/tenancies/:id` | `{ tenant_name, tenant_phone?, start_date?, monthly_rent?, advance_paid?, note? }` → tenancy |
+| POST | `/admin/tenancies/:id/end` | Move out `{ end_date? (default today) }` → unit. Today or earlier: the unit is `vacant` now. Later: it stays `occupied` with `available_from = end_date` and is freed on that day by the background job |
+| PUT | `/admin/tenancies/:id/payments/:month` | Record a month `{ amount_paid, amount_due?, paid_on? (default today when > 0), method? (cash\|bkash\|nagad\|bank\|adjustment), note? }` → `{ id, tenancy_id, period_month, amount_due, amount_paid, paid_on, method, note, updated_at }`. `amount_paid: 0` marks it unpaid again |
+| GET | `/admin/rent-roll?month=&property_id=` | `{ month, rows[], total_due, total_paid, paid, partial, unpaid, stays[], stays_total, stays_paid }`. Row: `{ tenancy_id, unit_id, property_id, property_name, floor, label, tenant_name, tenant_phone, amount_due, amount_paid, paid_on, method, note, status }`; `stays` = booked day stays starting that month |
+
+### Day stays
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/units/:id/stays?from=&to=` | Stays touching the range (default 30 days back to 90 ahead): `{ id, unit_id, guest_name, guest_phone, check_in, check_out, daily_rate, total_amount, amount_paid, paid_on, method, status, note, created_at }` |
+| POST | `/admin/units/:id/stays` | `{ guest_name, guest_phone?, check_in, check_out? or days? (default 1; 1–365), daily_rate? (default the unit's), amount_paid?, method?, note? }` → 201 stay; `total_amount = days × rate`. `NOT_DAILY_UNIT`, `STAY_OVERLAP` |
+| PATCH | `/admin/stays/:id` | `{ amount_paid?, paid_on?, method?, note?, status? (booked\|cancelled) }` → stay |
+
+### Daily vacancy post
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/vacancy/settings` | `{ enabled, post_time ("09:00:00"), post_mode (per_unit\|per_building), post_to_page, include_daily, footer, hashtags, last_run_on, updated_at, page_connected (Page token set), pictures_public (PUBLIC_BASE_URL set), active_groups }` |
+| PATCH | `/admin/vacancy/settings` | `{ enabled, post_time ("HH:MM", Asia/Dhaka), post_mode, post_to_page, include_daily, footer?, hashtags? }`. Switching it on after today's time has passed starts tomorrow |
+| GET | `/admin/vacancy/preview` | Today's posts without pictures, nothing saved: `[{ property_id, property_name, unit_ids[], caption, photo }]` |
+| POST | `/admin/vacancy/run` | Post now (also when switched off) → same shape as `GET /admin/vacancy/posts` for today. `NOTHING_VACANT` if there is nothing to post |
+| GET | `/admin/vacancy/posts?date=` | `{ date, days[] (recent days with posts), posts[] }`. Post: `{ id, run_date, source (schedule\|manual), property_id, property_name, unit_ids[], caption, image_url, page_status (pending\|published\|dry_run\|failed\|skipped), fb_post_id, error, created_at, shares[{ id, group_id, group_name, group_url, status, shared_at }] }` |
+| POST | `/admin/vacancy/shares/:id` | `{ status: shared\|skipped\|pending }` (tick a group off) |
+| GET | `/admin/fb-groups` | `[{ id, name, url, active, last_shared_at, created_at }]` |
+| POST | `/admin/fb-groups` | `{ url, name? (default: last part of the link), active? }` → 201. Accepts facebook.com / m. / web. / fb.com links; the query string is removed. `INVALID_GROUP_URL`, `DUPLICATE` |
+| PATCH | `/admin/fb-groups/:id` | `{ url, name?, active? }` |
+| DELETE | `/admin/fb-groups/:id` | 204 (its share rows go too) |
+
+### Facebook Page connection ("Log in with Facebook")
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/facebook/connection?check=` | `{ app_ready, redirect_uri, source (login\|env\|none), page_id, page_name, fb_user_name, connected_at, token_ok, token_error, pending_pages[{ page_id, page_name, fb_user_name }] }`. `check=true` asks Facebook whether the Page token still works |
+| POST | `/admin/facebook/oauth/start` | → `{ url }`: the Facebook login dialog (`scope=pages_show_list,pages_manage_posts,pages_read_engagement`, signed `state` valid 15 min). `FB_APP_NOT_READY` |
+| GET | `/facebook/oauth/callback?code=&state=` | Public (Facebook sends the browser here). Swaps the code for a long-lived user token, reads `/me/accounts` (Pages with `CREATE_CONTENT`), connects a single Page or keeps several for choosing, then redirects to `/autopost?fb=connected\|choose\|error&msg=` |
+| POST | `/admin/facebook/pages/:page_id/connect` | Pick one of the pending Pages → connection |
+| DELETE | `/admin/facebook/connection` | 204: disconnect (posts fall back to `FB_PAGE_ACCESS_TOKEN`, else dry run) |
+
+Publishing (here and §10) uses the Page connected above, else `FB_PAGE_ACCESS_TOKEN` + `FB_PAGE_ID` (permission `pages_manage_posts`; the picture is sent as `PUBLIC_BASE_URL` + `/v1/files/…`). There is no endpoint for posting to groups: Meta removed the Groups API (`publish_to_groups`) on 22 April 2024.
+

@@ -84,6 +84,39 @@ fn api() -> Router<AppState> {
         .route("/admin/rentals/:id/approve", post(admin::rentals::approve))
         .route("/admin/rentals/:id/reject", post(admin::rentals::reject))
         .route("/admin/reports/:name", get(admin::reports::report))
+        // Buildings, units, tenants, rent roll and day stays (UC-27 to UC-29)
+        .route("/admin/properties", get(admin::properties::list).post(admin::properties::create))
+        .route("/admin/properties/:id", get(admin::properties::get_one).patch(admin::properties::update))
+        .route("/admin/properties/:id/units", post(admin::properties::create_unit))
+        .route("/admin/properties/:id/units/bulk", post(admin::properties::bulk_units))
+        .route(
+            "/admin/units/:id",
+            get(admin::properties::get_unit).patch(admin::properties::update_unit).delete(admin::properties::delete_unit),
+        )
+        .route("/admin/units/:id/status", post(admin::properties::set_status))
+        .route("/admin/units/:id/tenancy", post(admin::properties::add_tenancy))
+        .route("/admin/units/:id/stays", get(admin::properties::list_stays).post(admin::properties::add_stay))
+        .route("/admin/tenancies/:id", patch(admin::properties::update_tenancy))
+        .route("/admin/tenancies/:id/end", post(admin::properties::end_tenancy))
+        .route("/admin/tenancies/:id/payments/:month", put(admin::properties::record_payment))
+        .route("/admin/rent-roll", get(admin::properties::rent_roll))
+        .route("/admin/stays/:id", patch(admin::properties::update_stay))
+        // Daily vacancy post: Facebook Page + one-tap group sharing (UC-30)
+        .route("/admin/vacancy/settings", get(admin::vacancy::get_settings).patch(admin::vacancy::update_settings))
+        .route("/admin/vacancy/preview", get(admin::vacancy::preview))
+        .route("/admin/vacancy/run", post(admin::vacancy::run_now))
+        .route("/admin/vacancy/posts", get(admin::vacancy::list_posts))
+        .route("/admin/vacancy/shares/:id", post(admin::vacancy::update_share))
+        .route("/admin/fb-groups", get(admin::vacancy::list_groups).post(admin::vacancy::add_group))
+        .route("/admin/fb-groups/:id", patch(admin::vacancy::update_group).delete(admin::vacancy::delete_group))
+        // "Log in with Facebook" to connect the Page for to-let posts (UC-30)
+        .route(
+            "/admin/facebook/connection",
+            get(admin::facebook_connect::get_connection).delete(admin::facebook_connect::disconnect),
+        )
+        .route("/admin/facebook/oauth/start", post(admin::facebook_connect::start))
+        .route("/admin/facebook/pages/:page_id/connect", post(admin::facebook_connect::choose))
+        .route("/facebook/oauth/callback", get(admin::facebook_connect::callback))
         // Notifications
         .route("/notifications/unread-count", get(notifications::unread_count))
         .route("/notifications", get(notifications::list))

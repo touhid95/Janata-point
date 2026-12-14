@@ -1,0 +1,38 @@
+# Production stack on the Hetzner server, started by janata-deploy.sh (same folder).
+# Caddy on the host terminates HTTPS and proxies to the web container on 127.0.0.1:3100;
+# the web container proxies /v1 to the API. Secrets live in /etc/janata/*.env (made once).
+name: janata
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    env_file: /etc/janata/db.env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U janata -d janata"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    image: janata-api:prod
+    env_file: /etc/janata/janata.env
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    image: janata-web:prod
+    ports:
+      - "127.0.0.1:3100:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  uploads:

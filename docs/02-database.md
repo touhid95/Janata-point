@@ -39,6 +39,14 @@ erDiagram
     users ||--o{ device_tokens : has
     users ||--o{ notifications : receives
     users ||--o{ audit_log : performs
+    areas ||--o{ properties : in
+    properties ||--o{ property_units : "has (per floor)"
+    property_units ||--o{ tenancies : "rented to"
+    tenancies ||--o{ rent_payments : "pays per month"
+    property_units ||--o{ daily_stays : "booked per day"
+    properties ||--o{ vacancy_posts : "posted in"
+    vacancy_posts ||--o{ vacancy_post_shares : "share checklist"
+    fb_groups ||--o{ vacancy_post_shares : "shared to"
 ```
 
 ## 3. Tables
@@ -223,6 +231,7 @@ ORDER BY created_at DESC LIMIT 20 OFFSET $off;
 | location_pings | Delete 30 days after the booking ends |
 | notifications | Delete after 180 days |
 | audit_log, bookings, settlements, message_orders, order_messages | Keep permanently |
+| properties, property_units, tenancies, rent_payments, daily_stays, vacancy_posts | Keep permanently (rent history) |
 
 ## 6. Message Orders & Live Chat (`0003_message_orders_and_chat.sql`)
 
@@ -251,3 +260,27 @@ ORDER BY created_at DESC LIMIT 20 OFFSET $off;
 | `ai_runs` | Every agent run (billing) | `purpose` (`reply`\|`assist`), `model`, `status` (`ok`\|`error`\|`refusal`\|`handoff`), `api_calls`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd`, `tools_used[]`, `error`, `duration_ms` |
 
 Joining people: an app user gets a contact on first chat; a Messenger sender by PSID; a commenter by their comment id. When the agent's private reply to a comment returns the commenter's PSID, the comment contact is **merged** into the Messenger contact (messages and tickets move). Bookings made by the agent for a Messenger/comment customer create (or reuse) a `customer` user by phone and link it to the contact.
+
+## 9. Property management & daily vacancy post (`0007_property_management.sql`)
+
+Admin-only tables for UC-27 to UC-30. Enums: `unit_status` (`vacant`\|`occupied`\|`maintenance`), `rent_basis` (`monthly`\|`daily`\|`both`). Units reuse `property_type` and `tenant_type`; payments reuse `settlement_method`. Needs the `btree_gist` extension (no-overlap rule for day stays).
+
+| Table | Purpose | Key columns |
+|-------|---------|-------------|
+| `properties` | A building the admin manages | `name`, `area_id` (optional), `address`, `floors` (1–60), `contact_phone` (shown in posts), `description`, `photo_urls` (text[], first = cover), `active` (false = archived, never posted) |
+| `property_units` | A flat / room / shop on a floor | `property_id`, `floor` (0 = ground … `floors`), `label` (unique per building, e.g. `4A`), `unit_type` (`property_type`), `tenant_type`, `bedrooms`, `bathrooms`, `size_sqft`, `rent_basis`, `monthly_rent` (required unless `daily`), `daily_rent` (required unless `monthly`), `advance_amount`, `status` (`unit_status`), `available_from` (vacant: free from this day; occupied: the tenant's move-out day, after which the unit is freed automatically), `description`, `photo_urls`, `auto_post` |
+| `tenancies` | A monthly tenant | `unit_id`, `tenant_name`, `tenant_phone`, `start_date`, `end_date` (move-out day = first day not living there; NULL = living there), `monthly_rent` (agreed), `advance_paid`, `note`. At most one row per unit with `end_date IS NULL` |
+| `rent_payments` | What a tenant paid for one month | `tenancy_id`, `period_month` (always the 1st), `amount_due` (default the tenancy's rent), `amount_paid`, `paid_on`, `method`, `note`, `recorded_by`; unique (`tenancy_id`, `period_month`). No row = nothing paid yet |
+| `daily_stays` | A guest renting a unit for days | `unit_id`, `guest_name`, `guest_phone`, `check_in`, `check_out` (the leaving day, not charged), `daily_rate`, `total_amount` (days × rate), `amount_paid`, `paid_on`, `method`, `status` (`booked`\|`cancelled`), `note`. Exclusion constraint: no two `booked` stays of a unit overlap |
+| `fb_groups` | Facebook groups the posts are shared to | `name`, `url` (unique, cleaned https link), `active`, `last_shared_at` |
+| `vacancy_post_settings` | Single row (`id = 1`) | `enabled` (default false), `post_time` (default 09:00, Asia/Dhaka), `post_mode` (`per_unit`\|`per_building`), `post_to_page`, `include_daily`, `footer`, `hashtags`, `last_run_on` (Dhaka date of the last automatic run; claimed in one UPDATE so two servers never post twice) |
+| `vacancy_posts` | Every post made | `run_date` (Dhaka date), `source` (`schedule`\|`manual`), `property_id`, `unit_ids` (uuid[]), `caption`, `image_url`, `page_status` (`pending`\|`published`\|`dry_run`\|`failed`\|`skipped`), `fb_post_id`, `error` |
+| `vacancy_post_shares` | One row per post per active group (the one-tap checklist) | `post_id`, `group_id`, `status` (`pending`\|`shared`\|`skipped`), `shared_at`; unique (`post_id`, `group_id`) |
+
+| `facebook_connection` (`0008_facebook_connection.sql`) | The Page the to-let posts go to, connected with "Log in with Facebook" (one row, `id = 1`; used before `FB_PAGE_ID`/`FB_PAGE_ACCESS_TOKEN`) | `page_id`, `page_name`, `page_token` (does not expire), `fb_user_name`, `connected_by`, `connected_at` |
+| `facebook_pages_pending` (`0008`) | Pages found at the last login, waiting for the admin to pick one (deleted after 1 hour) | `page_id` (PK), `page_name`, `page_token`, `fb_user_name`, `created_by`, `created_at` |
+
+**A month's rent status** (rent roll and the floor grid): a tenancy counts in month M if `start_date < M + 1 month` and (`end_date IS NULL` or `end_date > M`). Due = `COALESCE(rent_payments.amount_due, tenancies.monthly_rent)`; `paid` when paid ≥ due, `partial` when paid > 0, else `unpaid`.
+
+**What gets posted:** units with `status = 'vacant'`, `auto_post`, in an `active` building, with no `booked` day stay covering today; `daily`-only units only when `include_daily` is on.
+

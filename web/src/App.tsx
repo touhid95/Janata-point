@@ -14,6 +14,8 @@ import { NewWorker, WorkerDetail, Workers } from "./pages/admin/Workers";
 import { Catalog } from "./pages/admin/Catalog";
 import { Complaints, Users } from "./pages/admin/Support";
 import { AdminRentals } from "./pages/admin/Rentals";
+import { Building, Buildings, RentRoll } from "./pages/admin/Properties";
+import { AutoPost } from "./pages/admin/AutoPost";
 import { Reports } from "./pages/admin/Reports";
 import { AdminInbox, AgentPage, CustomerChat } from "./pages/Inbox";
 
@@ -137,6 +139,8 @@ function Shell() {
           { to: "/workers", icon: "👷", label: t("Workers", "কর্মী") },
           { to: "/catalog", icon: "🛠️", label: t("Services", "সেবা") },
           { to: "/rentals", icon: "🏘️", label: t("Rentals", "ভাড়া") },
+          { to: "/buildings", icon: "🏢", label: t("Buildings", "বাড়ি") },
+          { to: "/autopost", icon: "📣", label: t("Auto-post", "অটো পোস্ট") },
           { to: "/reports", icon: "📈", label: t("Reports", "রিপোর্ট") },
           { to: "/complaints", icon: "⚠️", label: t("Complaints", "অভিযোগ") },
           { to: "/users", icon: "👥", label: t("Users", "ব্যবহারকারী") },
@@ -215,6 +219,10 @@ function Shell() {
               <Route path="/agent" element={<AgentPage />} />
               <Route path="/rentals" element={<AdminRentals />} />
               <Route path="/rentals/:id" element={<ListingDetail />} />
+              <Route path="/buildings" element={<Buildings />} />
+              <Route path="/buildings/:id" element={<Building />} />
+              <Route path="/rent-roll" element={<RentRoll />} />
+              <Route path="/autopost" element={<AutoPost />} />
               <Route path="/reports" element={<Reports />} />
               <Route path="/complaints" element={<Complaints />} />
               <Route path="/users" element={<Users />} />
